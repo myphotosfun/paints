@@ -1,21 +1,269 @@
- region.removeAttribute("role");
-  });
 
-  const data = new XMLSerializer().serializeToString(copy);
-  const blob = new Blob([data], {
-    type: "image/svg+xml;charset=utf-8"
-  });
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paint by Number Studio</title>
+<script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+<style>
+body{font-family:Arial,sans-serif;background:#f7f4ed;color:#344438;text-align:center;padding:18px}
+h1{color:#526d53}
+button,select,input{padding:11px;margin:5px;border:1px solid #9aaa91;border-radius:8px;background:white;color:#344438}
+button{background:#55745a;color:white;cursor:pointer}
+#work{width:min(100%,700px);margin:15px auto}
+canvas{width:100%;height:auto;background:white;border:1px solid #bbb}
+#palette{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin:15px}
+.swatch{width:42px;height:42px;border-radius:50%;border:3px solid white;box-shadow:0 0 0 1px #888}
+.swatch.selected{outline:3px solid #526d53}
+#status{margin:15px;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>Paint by Number Studio</h1>
+<p>Upload a photo and turn it into a numbered coloring picture.</p>
 
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "my-painting.svg";
-  link.click();
-  URL.revokeObjectURL(url);
+<input type="file" id="upload" accept="image/*">
+<select id="level">
+<option value="6">Easy · 6 colors</option>
+<option value="10" selected>Medium · 10 colors</option>
+<option value="14">Detailed · 14 colors</option>
+</select>
+<button id="make">Create Coloring Page</button>
+<button id="save">Save Painting</button>
+
+<div id="status">Upload a picture to begin.</div>
+<div id="palette"></div>
+<div id="work">
+<canvas id="result" width="700" height="700"></canvas>
+</div>
+
+<script>
+const canvas=document.getElementById("result");
+const ctx=canvas.getContext("2d");
+const status=document.getElementById("status");
+const palette=document.getElementById("palette");
+let photo=null, selected=0, areas=[], colors=[];
+
+function ready(){
+  return typeof cv!=="undefined" && cv.Mat;
+}
+
+function waitForCV(){
+  return new Promise((resolve,reject)=>{
+    let tries=0;
+    const timer=setInterval(()=>{
+      if(ready()){clearInterval(timer);resolve();}
+      if(++tries>120){clearInterval(timer);reject(new Error("Image engine did not load. Refresh the page and try again."));}
+    },250);
+  });
+}
+
+document.getElementById("upload").onchange=e=>{
+  const file=e.target.files[0];
+  if(!file)return;
+  const img=new Image();
+  img.onload=()=>{
+    photo=img;
+    status.textContent="Photo ready. Choose a difficulty and create your page.";
+  };
+  img.src=URL.createObjectURL(file);
 };
 
-makePalette();
-</script>
+document.getElementById("make").onclick=async()=>{
+  if(!photo){status.textContent="Please upload a photo first.";return;}
+  status.textContent="Loading image-processing engine...";
+  try{
+    await waitForCV();
+    processPhoto();
+  }catch(err){status.textContent=err.message;}
+};
 
+function processPhoto(){
+  const max=700;
+  const scale=Math.min(max/photo.width,max/photo.height);
+  const w=Math.max(1,Math.round(photo.width*scale));
+  const h=Math.max(1,Math.round(photo.height*scale));
+  canvas.width=w;canvas.height=h;
+  ctx.drawImage(photo,0,0,w,h);
+
+  let src=cv.imread(canvas);
+  let smooth=new cv.Mat();
+  let lab=new cv.Mat();
+  let samples=new cv.Mat();
+  let labels=new cv.Mat();
+  let centers=new cv.Mat();
+  let display=new cv.Mat();
+
+  try{
+    cv.bilateralFilter(src,smooth,9,45,45,cv.BORDER_DEFAULT);
+    cv.cvtColor(smooth,lab,cv.COLOR_RGBA2RGB);
+    cv.cvtColor(lab,lab,cv.COLOR_RGB2Lab);
+
+    const total=w*h;
+    const k=Number(document.getElementById("level").value);
+    samples.create(total,3,cv.CV_32F);
+
+    for(let y=0;y<h;y++){
+      for(let x=0;x<w;x++){
+        const p=y*w+x;
+        for(let c=0;c<3;c++){
+          samples.floatPtr(p, c)[0]=lab.ucharPtr(y,x)[c];
+        }
+      }
+    }
+
+    status.textContent="Finding color regions...";
+    const criteria=new cv.TermCriteria(
+      cv.TermCriteria_EPS+cv.TermCriteria_MAX_ITER,20,1
+    );
+    cv.kmeans(samples,k,labels,criteria,3,cv.KMEANS_PP_CENTERS,centers);
+
+    const labelMap=new Int32Array(total);
+    for(let i=0;i<total;i++)labelMap[i]=labels.intAt(i,0);
+
+    colors=[];
+    for(let i=0;i<k;i++){
+      const L=centers.floatAt(i,0);
+      const A=centers.floatAt(i,1);
+      const B=centers.floatAt(i,2);
+      const pixel=new cv.Mat(1,1,cv.CV_8UC3);
+      pixel.data[0]=Math.max(0,Math.min(255,L*255/100));
+      pixel.data[1]=Math.max(0,Math.min(255,A+128));
+      pixel.data[2]=Math.max(0,Math.min(255,B+128));
+      const rgb=new cv.Mat();
+      cv.cvtColor(pixel,rgb,cv.COLOR_Lab2RGB);
+      colors.push("#"+[0,1,2].map(c=>rgb.data[c].toString(16).padStart(2,"0")).join(""));
+      pixel.delete();rgb.delete();
+    }
+
+    areas=[];
+    const visited=new Uint8Array(total);
+    const minArea=Math.max(8,Math.floor(total/18000));
+
+    for(let start=0;start<total;start++){
+      if(visited[start])continue;
+      const color=labelMap[start];
+      const queue=[start];
+      visited[start]=1;
+      const pixels=[];
+      let head=0;
+      while(head<queue.length){
+        const p=queue[head++];
+        pixels.push(p);
+        const x=p%w,y=Math.floor(p/w);
+        const ns=[
+          x>0?p-1:-1,x<w-1?p+1:-1,
+          y>0?p-w:-1,y<h-1?p+w:-1
+        ];
+        for(const n of ns){
+          if(n>=0&&!visited[n]&&labelMap[n]===color){
+            visited[n]=1;queue.push(n);
+          }
+        }
+      }
+      if(pixels.length>=minArea){
+        areas.push({pixels,color,done:false});
+      }
+    }
+
+    drawPage();
+    makePalette();
+    status.textContent="Found "+areas.length+" connected coloring areas. Choose a color to begin.";
+  }catch(err){
+    status.textContent="Couldn't process this picture: "+err.message;
+  }finally{
+    src.delete();smooth.delete();lab.delete();samples.delete();
+    labels.delete();centers.delete();display.delete();
+  }
+}
+
+function drawPage(){
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  const w=canvas.width,h=canvas.height;
+  const owner=new Int32Array(w*h);owner.fill(-1);
+  areas.forEach((a,id)=>a.pixels.forEach(p=>owner[p]=id));
+
+  const image=ctx.createImageData(w,h);
+  for(let p=0;p<w*h;p++){
+    const id=owner[p];
+    const c=id>=0&&areas[id].done?hex(colors[areas[id].color]):[255,253,247];
+    const i=p*4;
+    image.data[i]=c[0];image.data[i+1]=c[1];
+    image.data[i+2]=c[2];image.data[i+3]=255;
+  }
+  ctx.putImageData(image,0,0);
+
+  ctx.strokeStyle="#263326";ctx.lineWidth=1;
+  ctx.beginPath();
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const p=y*w+x,id=owner[p];
+    if(id<0||areas[id].done)continue;
+    if(x===0||owner[p-1]!==id){ctx.moveTo(x,y);ctx.lineTo(x,y+1);}
+    if(y===0||owner[p-w]!==id){ctx.moveTo(x,y);ctx.lineTo(x+1,y);}
+  }
+  ctx.stroke();
+
+  ctx.fillStyle="#263326";ctx.textAlign="center";
+  ctx.textBaseline="middle";
+  areas.forEach(a=>{
+    if(a.done)return;
+    const stride=Math.max(1,Math.floor(a.pixels.length/100));
+    let sx=0,sy=0,count=0;
+    for(let i=0;i<a.pixels.length;i+=stride){
+      sx+=a.pixels[i]%w;sy+=Math.floor(a.pixels[i]/w);count++;
+    }
+    const x=sx/count,y=sy/count;
+    if(a.pixels.length>minLabelArea()){
+      ctx.font="bold 10px Arial";
+      ctx.fillText(a.color+1,x,y);
+    }
+  });
+}
+
+function minLabelArea(){return Math.max(25,canvas.width*canvas.height/12000);}
+
+function hex(str){
+  return [1,3,5].map(i=>parseInt(str.slice(i,i+2),16));
+}
+
+function makePalette(){
+  palette.innerHTML="";
+  colors.forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.className="swatch"+(i===selected?" selected":"");
+    b.style.background=c;
+    b.title="Color "+(i+1);
+    b.onclick=()=>{selected=i;makePalette();status.textContent="Color "+(i+1)+" selected";};
+    palette.appendChild(b);
+  });
+}
+
+canvas.onclick=e=>{
+  if(!areas.length)return;
+  const rect=canvas.getBoundingClientRect();
+  const x=Math.floor((e.clientX-rect.left)*canvas.width/rect.width);
+  const y=Math.floor((e.clientY-rect.top)*canvas.height/rect.height);
+  const w=canvas.width;
+  const p=y*w+x;
+  const area=areas.find(a=>a.pixels.includes(p));
+  if(!area)return;
+  if(area.color!==selected){
+    status.textContent="This area needs color "+(area.color+1)+".";
+    return;
+  }
+  area.done=true;
+  drawPage();
+  const done=areas.filter(a=>a.done).length;
+  status.textContent="Completed "+done+" of "+areas.length+" areas.";
+};
+
+document.getElementById("save").onclick=()=>{
+  const a=document.createElement("a");
+  a.download="my-paint-by-number.png";
+  a.href=canvas.toDataURL("image/png");
+  a.click();
+};
+</script>
 </body>
 </html>
