@@ -1,10 +1,10 @@
-<!DOCTYPE html>
-<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My Paint by Number</title>
 <style>
+* { box-sizing: border-box; }
+
 body {
   margin: 0;
   padding: 20px;
@@ -13,8 +13,12 @@ body {
   color: #344638;
   text-align: center;
 }
-h1 { color: #496b50; }
-button, .upload {
+
+h1 { color: #496b50; margin-bottom: 8px; }
+
+p { line-height: 1.5; }
+
+button, .upload, select {
   background: #668568;
   color: white;
   border: 0;
@@ -24,145 +28,167 @@ button, .upload {
   font-size: 15px;
   cursor: pointer;
 }
+
+select { background: #496b50; }
+
+.upload { display: inline-block; }
+
 #palette {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 7px;
+  gap: 9px;
+  max-width: 600px;
   margin: 18px auto;
 }
+
 .swatch {
-  width: 48px;
-  height: 48px;
+  width: 55px;
+  height: 55px;
   border: 3px solid white;
-  border-radius: 9px;
-  color: black;
+  border-radius: 10px;
   font-weight: bold;
-  box-shadow: 0 0 2px #555;
+  color: #222;
+  box-shadow: 0 1px 4px #999;
 }
-.swatch.selected { outline: 3px solid #b18b42; }
+
+.swatch.selected {
+  outline: 3px solid #b18b42;
+}
+
 canvas {
+  display: block;
   width: 100%;
   max-width: 640px;
+  height: auto;
+  margin: 15px auto;
   background: white;
   border: 2px solid #aaa;
-  border-radius: 5px;
+  border-radius: 8px;
   touch-action: manipulation;
 }
-#message { margin: 15px; }
-input { margin: 15px; }
+
+#message {
+  margin: 15px;
+  min-height: 24px;
+  font-weight: bold;
+}
+
+#progress {
+  max-width: 640px;
+  margin: 15px auto;
+  background: #ddd;
+  height: 13px;
+  border-radius: 20px;
+  overflow: hidden;
+}
+
+#bar {
+  height: 100%;
+  width: 0%;
+  background: #668568;
+  transition: width .2s;
+}
+
+#percent {
+  font-size: 14px;
+  color: #496b50;
+}
+
+.controls { margin: 15px auto; }
+
+@media(max-width:480px) {
+  body { padding: 12px; }
+  .swatch { width: 45px; height: 45px; }
+}
 </style>
 </head>
+
 <body>
 
 <h1>My Paint by Number</h1>
-<p>Turn your favorite photos into your own coloring page!</p>
+<p>Turn your favorite photos into beautiful coloring pages!</p>
 
 <label class="upload">
   Choose Your Photo
   <input type="file" id="photo" accept="image/*" hidden>
 </label>
 
-<p>Choose a photo, then create your coloring page.</p>
-<button onclick="createPage()">Create My Coloring Page</button>
+<div class="controls">
+  <label for="difficulty">Difficulty: </label>
+  <select id="difficulty">
+    <option value="easy">Easy</option>
+    <option value="medium" selected>Medium</option>
+  </select>
+  <button onclick="createPage()">Create My Coloring Page</button>
+</div>
 
-<div id="message">Your artwork will appear here.</div>
+<div id="message">Choose a photo to get started.</div>
+
+<div id="progress">
+  <div id="bar"></div>
+</div>
+<div id="percent">0% completed</div>
+
 <div id="palette"></div>
 
 <canvas id="art" width="640" height="640"></canvas>
 
-<br>
 <button onclick="downloadArt()">Download My Artwork</button>
 
 <script>
 const canvas = document.getElementById("art");
 const ctx = canvas.getContext("2d");
-const photo = document.getElementById("photo");
 
-let pixels = [];
-let colors = [];
+const RES = 160;
+
+let sourceImage = null;
+let regions = [];
+let seeds = [];
+let regionColors = [];
+let palette = [];
 let painted = [];
 let selected = 0;
-let grid = 32;
 let ready = false;
 
-photo.addEventListener("change", function(e) {
-  if (!e.target.files.length) return;
+document.getElementById("photo").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+
   const img = new Image();
-  img.onload = function() {
-    window.sourceImage = img;
+
+  img.onload = () => {
+    sourceImage = img;
+    ready = false;
     document.getElementById("message").innerText =
-      "Photo ready! Now create your coloring page.";
+      "Photo ready! Choose Easy or Medium and create your coloring page.";
   };
-  img.src = URL.createObjectURL(e.target.files[0]);
+
+  img.onerror = () => {
+    alert("Sorry, that photo could not be opened.");
+  };
+
+  img.src = URL.createObjectURL(file);
 });
 
-function createPage() {
-  if (!window.sourceImage) {
-    alert("Please choose a photo first!");
-    return;
-  }
-
-  const temp = document.createElement("canvas");
-  temp.width = grid;
-  temp.height = grid;
-  const t = temp.getContext("2d");
-
-  const img = window.sourceImage;
-  const scale = Math.max(grid/img.width, grid/img.height);
-  const w = img.width * scale;
-  const h = img.height * scale;
-
-  t.drawImage(img, (grid-w)/2, (grid-h)/2, w, h);
-
-  const data = t.getImageData(0,0,grid,grid).data;
-  pixels = [];
-
-  for (let i=0; i<data.length; i+=4) {
-    pixels.push([data[i],data[i+1],data[i+2]]);
-  }
-
-  colors = [];
-  for(let i=0;i<8;i++) {
-    colors.push(pixels[Math.floor(i*pixels.length/8)].slice());
-  }
-
-  for(let pass=0;pass<8;pass++) {
-    let sums=colors.map(()=>[0,0,0,0]);
-
-    pixels.forEach(p=>{
-      let n=nearest(p);
-      sums[n][0]+=p[0];
-      sums[n][1]+=p[1];
-      sums[n][2]+=p[2];
-      sums[n][3]++;
-    });
-
-    colors=colors.map((c,i)=>
-      sums[i][3] ?
-      sums[i].slice(0,3).map(v=>Math.round(v/sums[i][3])) : c
-    );
-  }
-
-  painted=Array(grid*grid).fill(false);
-  selected=0;
-  ready=true;
-
-  drawPalette();
-  drawArt();
-
-  document.getElementById("message").innerText =
-    "Select a color number, then tap matching squares!";
+function distance(a,b) {
+  return (a[0]-b[0])**2 +
+         (a[1]-b[1])**2 +
+         (a[2]-b[2])**2;
 }
 
-function nearest(p) {
-  let best=0, distance=Infinity;
-  colors.forEach((c,i)=>{
-    let d=(p[0]-c[0])**2+
-          (p[1]-c[1])**2+
-          (p[2]-c[2])**2;
-    if(d<distance){distance=d;best=i;}
+function closest(color, list) {
+  let best = 0;
+  let min = Infinity;
+
+  list.forEach((c,i) => {
+    const d = distance(color,c);
+    if (d < min) {
+      min = d;
+      best = i;
+    }
   });
+
   return best;
 }
 
@@ -170,73 +196,285 @@ function colorCSS(c) {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
-function drawPalette() {
-  const area=document.getElementById("palette");
-  area.innerHTML="";
+function createPage() {
+  if (!sourceImage) {
+    alert("Please choose a photo first!");
+    return;
+  }
 
-  colors.forEach((c,i)=>{
-    const b=document.createElement("button");
-    b.className="swatch"+(selected===i?" selected":"");
-    b.style.background=colorCSS(c);
-    b.textContent=i+1;
-    b.onclick=()=>{
-      selected=i;
+  const mode = document.getElementById("difficulty").value;
+
+  const count = mode === "easy" ? 100 : 220;
+  const colorCount = mode === "easy" ? 5 : 8;
+
+  const temp = document.createElement("canvas");
+  temp.width = RES;
+  temp.height = RES;
+
+  const t = temp.getContext("2d");
+
+  const scale = Math.max(
+    RES / sourceImage.width,
+    RES / sourceImage.height
+  );
+
+  const w = sourceImage.width * scale;
+  const h = sourceImage.height * scale;
+
+  t.drawImage(
+    sourceImage,
+    (RES-w)/2,
+    (RES-h)/2,
+    w,
+    h
+  );
+
+  const imageData = t.getImageData(0,0,RES,RES).data;
+
+  const sourcePixels = [];
+
+  for(let i=0; i<imageData.length; i+=4) {
+    sourcePixels.push([
+      imageData[i],
+      imageData[i+1],
+      imageData[i+2]
+    ]);
+  }
+
+  // Create evenly distributed, slightly irregular seed points.
+  seeds = [];
+
+  const columns = Math.ceil(Math.sqrt(count));
+  const rows = Math.ceil(count / columns);
+
+  for(let i=0; i<count; i++) {
+    const x = i % columns;
+    const y = Math.floor(i / columns);
+
+    const cellW = RES / columns;
+    const cellH = RES / rows;
+
+    seeds.push({
+      x: Math.min(RES-1, Math.max(0,
+        (x + 0.5 + (Math.random()-0.5)*0.35) * cellW
+      )),
+      y: Math.min(RES-1, Math.max(0,
+        (y + 0.5 + (Math.random()-0.5)*0.35) * cellH
+      ))
+    });
+  }
+
+  // Assign every pixel to its nearest seed.
+  regions = new Array(RES*RES);
+
+  const sums = seeds.map(() => [0,0,0,0]);
+
+  for(let y=0; y<RES; y++) {
+    for(let x=0; x<RES; x++) {
+      let best = 0;
+      let min = Infinity;
+
+      for(let j=0; j<seeds.length; j++) {
+        const dx = x-seeds[j].x;
+        const dy = y-seeds[j].y;
+        const d = dx*dx + dy*dy;
+
+        if(d < min) {
+          min = d;
+          best = j;
+        }
+      }
+
+      const index = y*RES+x;
+      regions[index] = best;
+
+      const p = sourcePixels[index];
+
+      sums[best][0] += p[0];
+      sums[best][1] += p[1];
+      sums[best][2] += p[2];
+      sums[best][3]++;
+    }
+  }
+
+  const averages = sums.map(s => {
+    if(!s[3]) return [180,180,180];
+
+    return [
+      Math.round(s[0]/s[3]),
+      Math.round(s[1]/s[3]),
+      Math.round(s[2]/s[3])
+    ];
+  });
+
+  // Group similar colors into a smaller palette.
+  palette = [];
+
+  for(let i=0; i<colorCount; i++) {
+    palette.push(
+      averages[Math.floor(i*averages.length/colorCount)].slice()
+    );
+  }
+
+  for(let pass=0; pass<12; pass++) {
+    const totals = palette.map(() => [0,0,0,0]);
+
+    averages.forEach(c => {
+      const n = closest(c,palette);
+      totals[n][0] += c[0];
+      totals[n][1] += c[1];
+      totals[n][2] += c[2];
+      totals[n][3]++;
+    });
+
+    palette = palette.map((c,i) => {
+      const s = totals[i];
+
+      if(!s[3]) return c;
+
+      return [
+        Math.round(s[0]/s[3]),
+        Math.round(s[1]/s[3]),
+        Math.round(s[2]/s[3])
+      ];
+    });
+  }
+
+  regionColors = averages.map(c => closest(c,palette));
+
+  painted = new Array(count).fill(false);
+  selected = 0;
+  ready = true;
+
+  drawPalette();
+  drawArt();
+  updateProgress();
+
+  document.getElementById("message").innerText =
+    "Your coloring page is ready! Choose a color and tap matching regions.";
+}
+
+function drawPalette() {
+  const area = document.getElementById("palette");
+  area.innerHTML = "";
+
+  palette.forEach((c,i) => {
+    const b = document.createElement("button");
+
+    b.className = "swatch" +
+      (selected === i ? " selected" : "");
+
+    b.style.background = colorCSS(c);
+    b.textContent = i+1;
+
+    b.onclick = () => {
+      selected = i;
       drawPalette();
+      document.getElementById("message").innerText =
+        "Color " + (i+1) + " selected. Find the matching numbers!";
     };
+
     area.appendChild(b);
   });
 }
 
 function drawArt() {
-  ctx.fillStyle="white";
+  if(!ready) return;
+
+  const size = 640/RES;
+
+  ctx.fillStyle = "white";
   ctx.fillRect(0,0,640,640);
 
-  const size=640/grid;
+  // Draw the coloring regions.
+  for(let y=0; y<RES; y++) {
+    for(let x=0; x<RES; x++) {
+      const id = regions[y*RES+x];
 
-  for(let y=0;y<grid;y++){
-    for(let x=0;x<grid;x++){
-      const i=y*grid+x;
-      const target=nearest(pixels[i]);
+      ctx.fillStyle = painted[id]
+        ? colorCSS(palette[regionColors[id]])
+        : "white";
 
-      if(painted[i]) {
-        ctx.fillStyle=colorCSS(colors[target]);
-        ctx.fillRect(x*size,y*size,size,size);
-      } else {
-        ctx.fillStyle="white";
-        ctx.fillRect(x*size,y*size,size,size);
+      ctx.fillRect(x*size,y*size,size+0.2,size+0.2);
+    }
+  }
 
-        ctx.fillStyle="#444";
-        ctx.font="bold 11px Arial";
-        ctx.textAlign="center";
-        ctx.textBaseline="middle";
-        ctx.fillText(target+1,
-          x*size+size/2,y*size+size/2);
+  // Draw outlines around irregular regions.
+  ctx.fillStyle = "#555";
+
+  for(let y=0; y<RES; y++) {
+    for(let x=0; x<RES; x++) {
+      const id = regions[y*RES+x];
+      const px = x*size;
+      const py = y*size;
+
+      if(x<RES-1 && regions[y*RES+x+1] !== id) {
+        ctx.fillRect(px+size-1,py,1.4,size);
       }
 
-      ctx.strokeStyle="#aaa";
-      ctx.lineWidth=0.7;
-      ctx.strokeRect(x*size,y*size,size,size);
+      if(y<RES-1 && regions[(y+1)*RES+x] !== id) {
+        ctx.fillRect(px,py+size-1,size,1.4);
+      }
     }
+  }
+
+  // Put one number in each region.
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 10px Arial";
+
+  seeds.forEach((seed,id) => {
+    if(painted[id]) return;
+
+    const x = seed.x*size;
+    const y = seed.y*size;
+
+    ctx.fillStyle = "#333";
+    ctx.fillText(regionColors[id]+1,x,y);
+  });
+}
+
+function updateProgress() {
+  const done = painted.filter(Boolean).length;
+  const total = painted.length;
+  const percent = total ? Math.round(done/total*100) : 0;
+
+  document.getElementById("bar").style.width = percent+"%";
+  document.getElementById("percent").innerText =
+    percent+"% completed ("+done+" of "+total+" regions)";
+
+  if(percent === 100) {
+    document.getElementById("message").innerText =
+      "Congratulations! You finished your painting! 🎉";
   }
 }
 
-canvas.addEventListener("click",function(e){
-  if(!ready)return;
+canvas.addEventListener("click",e => {
+  if(!ready) return;
 
-  const rect=canvas.getBoundingClientRect();
-  const x=Math.floor((e.clientX-rect.left)*grid/rect.width);
-  const y=Math.floor((e.clientY-rect.top)*grid/rect.height);
+  const rect = canvas.getBoundingClientRect();
 
-  if(x<0||x>=grid||y<0||y>=grid)return;
+  const x = Math.floor(
+    (e.clientX-rect.left)*RES/rect.width
+  );
 
-  const i=y*grid+x;
+  const y = Math.floor(
+    (e.clientY-rect.top)*RES/rect.height
+  );
 
-  if(nearest(pixels[i])===selected){
-    painted[i]=true;
+  if(x<0 || x>=RES || y<0 || y>=RES) return;
+
+  const id = regions[y*RES+x];
+
+  if(painted[id]) return;
+
+  if(regionColors[id] === selected) {
+    painted[id] = true;
     drawArt();
+    updateProgress();
   } else {
     document.getElementById("message").innerText =
-      "Try a square with number "+(nearest(pixels[i])+1);
+      "Try color number "+(regionColors[id]+1)+" for that region.";
   }
 });
 
@@ -246,11 +484,12 @@ function downloadArt() {
     return;
   }
 
-  const link=document.createElement("a");
-  link.download="my-painting.png";
-  link.href=canvas.toDataURL("image/png");
+  const link = document.createElement("a");
+  link.download = "my-paint-by-number.png";
+  link.href = canvas.toDataURL("image/png");
   link.click();
 }
 </script>
+
 </body>
 </html>
