@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Paint by Number</title>
+<style>
+body {
+  margin: 0;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #f7f4ed;
+  color: #344638;
+  text-align: center;
+}
+h1 { color: #496b50; }
+button, .upload {
+  background: #668568;
+  color: white;
+  border: 0;
+  padding: 12px 16px;
+  margin: 5px;
+  border-radius: 9px;
+  font-size: 15px;
+  cursor: pointer;
+}
+#palette {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+  margin: 18px auto;
+}
+.swatch {
+  width: 48px;
+  height: 48px;
+  border: 3px solid white;
+  border-radius: 9px;
+  color: black;
+  font-weight: bold;
+  box-shadow: 0 0 2px #555;
+}
+.swatch.selected { outline: 3px solid #b18b42; }
+canvas {
+  width: 100%;
+  max-width: 640px;
+  background: white;
+  border: 2px solid #aaa;
+  border-radius: 5px;
+  touch-action: manipulation;
+}
+#message { margin: 15px; }
+input { margin: 15px; }
+</style>
+</head>
+<body>
+
+<h1>My Paint by Number</h1>
+<p>Turn your favorite photos into your own coloring page!</p>
+
+<label class="upload">
+  Choose Your Photo
+  <input type="file" id="photo" accept="image/*" hidden>
+</label>
+
+<p>Choose a photo, then create your coloring page.</p>
+<button onclick="createPage()">Create My Coloring Page</button>
+
+<div id="message">Your artwork will appear here.</div>
+<div id="palette"></div>
+
+<canvas id="art" width="640" height="640"></canvas>
+
+<br>
+<button onclick="downloadArt()">Download My Artwork</button>
+
+<script>
+const canvas = document.getElementById("art");
+const ctx = canvas.getContext("2d");
+const photo = document.getElementById("photo");
+
+let pixels = [];
+let colors = [];
+let painted = [];
+let selected = 0;
+let grid = 32;
+let ready = false;
+
+photo.addEventListener("change", function(e) {
+  if (!e.target.files.length) return;
+  const img = new Image();
+  img.onload = function() {
+    window.sourceImage = img;
+    document.getElementById("message").innerText =
+      "Photo ready! Now create your coloring page.";
+  };
+  img.src = URL.createObjectURL(e.target.files[0]);
+});
+
+function createPage() {
+  if (!window.sourceImage) {
+    alert("Please choose a photo first!");
+    return;
+  }
+
+  const temp = document.createElement("canvas");
+  temp.width = grid;
+  temp.height = grid;
+  const t = temp.getContext("2d");
+
+  const img = window.sourceImage;
+  const scale = Math.max(grid/img.width, grid/img.height);
+  const w = img.width * scale;
+  const h = img.height * scale;
+
+  t.drawImage(img, (grid-w)/2, (grid-h)/2, w, h);
+
+  const data = t.getImageData(0,0,grid,grid).data;
+  pixels = [];
+
+  for (let i=0; i<data.length; i+=4) {
+    pixels.push([data[i],data[i+1],data[i+2]]);
+  }
+
+  colors = [];
+  for(let i=0;i<8;i++) {
+    colors.push(pixels[Math.floor(i*pixels.length/8)].slice());
+  }
+
+  for(let pass=0;pass<8;pass++) {
+    let sums=colors.map(()=>[0,0,0,0]);
+
+    pixels.forEach(p=>{
+      let n=nearest(p);
+      sums[n][0]+=p[0];
+      sums[n][1]+=p[1];
+      sums[n][2]+=p[2];
+      sums[n][3]++;
+    });
+
+    colors=colors.map((c,i)=>
+      sums[i][3] ?
+      sums[i].slice(0,3).map(v=>Math.round(v/sums[i][3])) : c
+    );
+  }
+
+  painted=Array(grid*grid).fill(false);
+  selected=0;
+  ready=true;
+
+  drawPalette();
+  drawArt();
+
+  document.getElementById("message").innerText =
+    "Select a color number, then tap matching squares!";
+}
+
+function nearest(p) {
+  let best=0, distance=Infinity;
+  colors.forEach((c,i)=>{
+    let d=(p[0]-c[0])**2+
+          (p[1]-c[1])**2+
+          (p[2]-c[2])**2;
+    if(d<distance){distance=d;best=i;}
+  });
+  return best;
+}
+
+function colorCSS(c) {
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+function drawPalette() {
+  const area=document.getElementById("palette");
+  area.innerHTML="";
+
+  colors.forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.className="swatch"+(selected===i?" selected":"");
+    b.style.background=colorCSS(c);
+    b.textContent=i+1;
+    b.onclick=()=>{
+      selected=i;
+      drawPalette();
+    };
+    area.appendChild(b);
+  });
+}
+
+function drawArt() {
+  ctx.fillStyle="white";
+  ctx.fillRect(0,0,640,640);
+
+  const size=640/grid;
+
+  for(let y=0;y<grid;y++){
+    for(let x=0;x<grid;x++){
+      const i=y*grid+x;
+      const target=nearest(pixels[i]);
+
+      if(painted[i]) {
+        ctx.fillStyle=colorCSS(colors[target]);
+        ctx.fillRect(x*size,y*size,size,size);
+      } else {
+        ctx.fillStyle="white";
+        ctx.fillRect(x*size,y*size,size,size);
+
+        ctx.fillStyle="#444";
+        ctx.font="bold 11px Arial";
+        ctx.textAlign="center";
+        ctx.textBaseline="middle";
+        ctx.fillText(target+1,
+          x*size+size/2,y*size+size/2);
+      }
+
+      ctx.strokeStyle="#aaa";
+      ctx.lineWidth=0.7;
+      ctx.strokeRect(x*size,y*size,size,size);
+    }
+  }
+}
+
+canvas.addEventListener("click",function(e){
+  if(!ready)return;
+
+  const rect=canvas.getBoundingClientRect();
+  const x=Math.floor((e.clientX-rect.left)*grid/rect.width);
+  const y=Math.floor((e.clientY-rect.top)*grid/rect.height);
+
+  if(x<0||x>=grid||y<0||y>=grid)return;
+
+  const i=y*grid+x;
+
+  if(nearest(pixels[i])===selected){
+    painted[i]=true;
+    drawArt();
+  } else {
+    document.getElementById("message").innerText =
+      "Try a square with number "+(nearest(pixels[i])+1);
+  }
+});
+
+function downloadArt() {
+  if(!ready) {
+    alert("Create a coloring page first!");
+    return;
+  }
+
+  const link=document.createElement("a");
+  link.download="my-painting.png";
+  link.href=canvas.toDataURL("image/png");
+  link.click();
+}
+</script>
+</body>
+</html>
