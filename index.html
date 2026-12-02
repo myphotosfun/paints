@@ -171,7 +171,8 @@ function processPhoto(){
     makePalette();
     status.textContent="Found "+areas.length+" connected coloring areas. Choose a color to begin.";
   }catch(err){
-    status.textContent="Couldn't process this picture: "+err.message;
+    status.textContent="Processing error: "+String(err);
+console.error("Paint by Number error:", err);
   }finally{
     src.delete();smooth.delete();lab.delete();samples.delete();
     labels.delete();centers.delete();display.delete();
